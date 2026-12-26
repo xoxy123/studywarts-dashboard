@@ -267,6 +267,10 @@
     cursor: pointer;
   }
   .btn-ghost:hover { color: var(--fixed); }
+  #p-farm a { text-decoration: none; min-height: 44px; }
+  #p-farm a[hidden] { display: none; }
+  #farm-readings { display: grid; gap: 10px; }
+  #farm-readings .sub { margin-bottom: 4px; }
 
   .chips { display: flex; flex-wrap: wrap; gap: 5px; }
   .chip {
@@ -1161,6 +1165,17 @@
       <div id="ss-note"></div>
     </div>
   </section>
+  <section id="p-farm" class="panel" role="tabpanel" aria-label="Farm" hidden>
+    <div class="card">
+      <h2>Farm · StudyWarts</h2>
+      <div class="card-body">
+        <p>Farm körs på din Mac. Jack är din coach. Marketing tar fram nästa inlägg och Analyst följer upp resultaten för StudyWarts.</p>
+        <div id="farm-readings"></div>
+        <div><a class="btn" data-primary id="farm-link" target="_blank" rel="noopener noreferrer" hidden>Öppna Farm ↗</a></div>
+        <p class="sub">När du öppnar Farm följer bara siffrorna ovan och deras datum med. Jämförelser kräver en lika lång period direkt före.</p>
+      </div>
+    </div>
+  </section>
 </main>
 
 <dialog id="modal">
@@ -1294,8 +1309,8 @@
       unit: r.unit, done: r.done, due: r.due || "", images: r.images || [], author: r.author, createdAt: r.created_at }),
     quotes: (r) => ({ id: r.id, text: r.text, author: r.author, week: r.week, createdAt: r.created_at }),
     stats: (r) => ({ id: r.id, takenOn: r.taken_on, windowDays: +r.window_days,
-      followersTotal: +r.followers_total, followersGained: +r.followers_gained, views: +r.views,
-      likes: +r.likes, comments: +r.comments, shares: +r.shares, profileViews: +r.profile_views,
+      followersTotal: num(r.followers_total), followersGained: +r.followers_gained, views: num(r.views),
+      likes: num(r.likes), comments: +r.comments, shares: +r.shares, profileViews: +r.profile_views,
       postsTotal: +r.posts_total, note: r.note || "", author: r.author, createdAt: r.created_at }),
     /* Site figures are read from three different logged-in sources (Lovable,
        Stripe, PostHog — see routine-steps.md) and not all of them are always
@@ -1427,8 +1442,8 @@
 
   /* ---------- tabs ---------- */
   const TABS = [["feedback", "Feedback"], ["budget", "Budget"], ["video", "Video & manus"],
-    ["instr", "Instruktioner"], ["goals", "Mål"], ["stats", "Analys"]];
-  let tab = "feedback";
+    ["instr", "Instruktioner"], ["goals", "Mål"], ["stats", "Analys"], ["farm", "Farm"]];
+  let tab = location.hash === "#farm" ? "farm" : "feedback";
   function renderTabs() {
     const counts = {
       feedback: state.feedback.filter((f) => f.status !== "fixed").length,
@@ -2006,6 +2021,58 @@
       '<div class="sub">' + esc(now.author || "") + " · " + now.takenOn + "</div></div>";
   }
 
+  // Select only explicitly named totals. Never pass dashboard rows to Farm.
+  function renderFarm() {
+    const link = $("farm-link"), readings = $("farm-readings");
+    link.hidden = !ready;
+    if (!ready) return;
+    const social = [], periods = [], dates = [];
+    readings.replaceChildren();
+    function add(rows, label, fields) {
+      const sorted = rows.filter(r => /^\d{4}-\d{2}-\d{2}$/.test(r.takenOn) &&
+        Number.isFinite(Date.parse(r.takenOn)) && Number.isInteger(r.windowDays) && r.windowDays > 0)
+        .sort((a,b) => b.takenOn.localeCompare(a.takenOn));
+      const now = sorted[0];
+      if (!now) return;
+      const prev = sorted.find(r => r.windowDays === now.windowDays &&
+        Date.parse(now.takenOn) - Date.parse(r.takenOn) === now.windowDays * 86400000);
+      const summary = [];
+      for (const [field, platform, metric, title] of fields) {
+        const value = now[field];
+        if (!Number.isFinite(value)) continue;
+        const previous = Number.isFinite(prev?.[field]) ? prev[field] : undefined;
+        social.push({ platform, metric, value, previous });
+        summary.push(title + " " + statNumber(value) + (previous === undefined ? "" : " (förra " + statNumber(previous) + ")"));
+      }
+      if (!summary.length) return;
+      const period = label + " · " + now.windowDays + " d t.o.m. " + now.takenOn;
+      dates.push(Date.parse(now.takenOn));
+      periods.push(period);
+      const row = document.createElement("div"), heading = document.createElement("div");
+      heading.className = "sub";
+      heading.textContent = period;
+      row.append(heading, summary.join(" · "));
+      readings.append(row);
+    }
+    add(state.stats, "TikTok", [
+      ["views", "TikTok", "Views", "Visningar"], ["likes", "TikTok", "Likes", "Gilla-markeringar"],
+      ["followersTotal", "TikTok", "Followers", "Följare"]
+    ]);
+    add(state.siteStats, "Sajten", [
+      ["visitors", "Website", "Visitors", "Besökare"], ["usersNew", "Website", "New users", "Nya användare"],
+      ["subsTotal", "Stripe", "Active subscriptions", "Aktiva abonnemang"],
+      ["mrrSek", "Stripe", "MRR (SEK)", "Månadsintäkt (kr)"]
+    ]);
+    link.href = "http://127.0.0.1:47329/?company=studywarts";
+    if (!social.length) {
+      readings.textContent = "Inga avläsningar att ta med ännu.";
+      return;
+    }
+    const metrics = { company:"studywarts", asOf:new Date(Math.max(...dates)).toISOString(),
+      source:"StudyWarts Dashboard", period:periods.join(" / "), social };
+    link.hash = "metrics=" + encodeURIComponent(JSON.stringify(metrics));
+  }
+
   function renderAll() {
     renderQuote();
     renderTabs();
@@ -2015,6 +2082,7 @@
     renderGoals();
     renderStats();
     renderSiteStats();
+    renderFarm();
   }
 
   /* ---------- reads ---------- */
