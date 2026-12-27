@@ -267,10 +267,17 @@
     cursor: pointer;
   }
   .btn-ghost:hover { color: var(--fixed); }
-  #p-farm a { text-decoration: none; min-height: 44px; }
-  #p-farm a[hidden] { display: none; }
-  #farm-readings { display: grid; gap: 10px; }
-  #farm-readings .sub { margin-bottom: 4px; }
+  .wrap:has(#p-farm:not([hidden])) { padding-bottom: 12px; }
+  #quote[hidden] { display: none; }
+  #p-farm { padding-top: 12px; grid-template-columns:minmax(0,1fr); }
+  #p-farm iframe {
+    display: block; width: 100%; height: max(450px, calc(100vh - 154px));
+    height: max(450px, calc(100dvh - 154px)); border: 0; border-radius: 12px;
+  }
+  @media (max-width:600px) {
+    .wrap:has(#p-farm:not([hidden])) { padding-inline: 8px; }
+    #p-farm iframe { height: max(435px, calc(100dvh - 171px)); }
+  }
 
   .chips { display: flex; flex-wrap: wrap; gap: 5px; }
   .chip {
@@ -1165,17 +1172,7 @@
       <div id="ss-note"></div>
     </div>
   </section>
-  <section id="p-farm" class="panel" role="tabpanel" aria-label="Farm" hidden>
-    <div class="card">
-      <h2>Farm · StudyWarts</h2>
-      <div class="card-body">
-        <p>I din privata Farm hjälper Ivy dig med nästa inlägg och Theo följer upp resultaten för StudyWarts. Jack är din coach.</p>
-        <div id="farm-readings"></div>
-        <div><a class="btn" data-primary id="farm-link" target="_blank" rel="noopener noreferrer" hidden>Öppna Farm ↗</a></div>
-        <p class="sub">När du öppnar Farm följer bara siffrorna ovan och deras datum med. Jämförelser kräver en lika lång period direkt före.</p>
-      </div>
-    </div>
-  </section>
+  <section id="p-farm" class="panel" role="tabpanel" aria-label="Farm" hidden></section>
 </main>
 
 <dialog id="modal">
@@ -1456,6 +1453,8 @@
       '<button role="tab" data-tab="' + id + '" aria-selected="' + (tab === id) + '">' + label +
       (counts[id] ? "<b>" + counts[id] + "</b>" : "") + "</button>").join("");
     TABS.forEach(([id]) => { $("p-" + id).hidden = id !== tab; });
+    $("quote").hidden = tab === "farm";
+    renderFarm();
   }
   $("tabs").addEventListener("click", (e) => {
     const b = e.target.closest("[data-tab]");
@@ -2022,12 +2021,8 @@
   }
 
   // Select only explicitly named totals. Never pass dashboard rows to Farm.
-  function renderFarm() {
-    const link = $("farm-link"), readings = $("farm-readings");
-    link.hidden = !ready;
-    if (!ready) return;
+  function farmSnapshot() {
     const social = [], periods = [], dates = [];
-    readings.replaceChildren();
     function add(rows, label, fields) {
       const sorted = rows.filter(r => /^\d{4}-\d{2}-\d{2}$/.test(r.takenOn) &&
         Number.isFinite(Date.parse(r.takenOn)) && Number.isInteger(r.windowDays) && r.windowDays > 0)
@@ -2036,41 +2031,59 @@
       if (!now) return;
       const prev = sorted.find(r => r.windowDays === now.windowDays &&
         Date.parse(now.takenOn) - Date.parse(r.takenOn) === now.windowDays * 86400000);
-      const summary = [];
-      for (const [field, platform, metric, title] of fields) {
+      const count = social.length;
+      for (const [field, platform, metric] of fields) {
         const value = now[field];
         if (!Number.isFinite(value)) continue;
         const previous = Number.isFinite(prev?.[field]) ? prev[field] : undefined;
         social.push({ platform, metric, value, previous });
-        summary.push(title + " " + statNumber(value) + (previous === undefined ? "" : " (förra " + statNumber(previous) + ")"));
       }
-      if (!summary.length) return;
+      if (social.length === count) return;
       const period = label + " · " + now.windowDays + " d t.o.m. " + now.takenOn;
       dates.push(Date.parse(now.takenOn));
       periods.push(period);
-      const row = document.createElement("div"), heading = document.createElement("div");
-      heading.className = "sub";
-      heading.textContent = period;
-      row.append(heading, summary.join(" · "));
-      readings.append(row);
     }
     add(state.stats, "TikTok", [
-      ["views", "TikTok", "Views", "Visningar"], ["likes", "TikTok", "Likes", "Gilla-markeringar"],
-      ["followersTotal", "TikTok", "Followers", "Följare"]
+      ["views", "TikTok", "Views"], ["likes", "TikTok", "Likes"],
+      ["followersTotal", "TikTok", "Followers"]
     ]);
     add(state.siteStats, "Sajten", [
-      ["visitors", "Website", "Visitors", "Besökare"], ["usersNew", "Website", "New users", "Nya användare"],
-      ["subsTotal", "Stripe", "Active subscriptions", "Aktiva abonnemang"],
-      ["mrrSek", "Stripe", "MRR (SEK)", "Månadsintäkt (kr)"]
+      ["visitors", "Website", "Visitors"], ["usersNew", "Website", "New users"],
+      ["subsTotal", "Stripe", "Active subscriptions"], ["mrrSek", "Stripe", "MRR (SEK)"]
     ]);
-    link.href = "https://dashboard-farm-wille.gabriel-erikss137086.chatgpt.site/?company=studywarts";
-    if (!social.length) {
-      readings.textContent = "Inga avläsningar att ta med ännu.";
+    if (!social.length) return null;
+    return { company:"studywarts", asOf:new Date(Math.max(...dates)).toISOString(),
+      source:"StudyWarts Dashboard", period:periods.join(" / "), social };
+  }
+
+  const farmOrigin = "https://shredbound-dashboard.gabriel-erikss137086.chatgpt.site";
+  function renderFarm() {
+    const panel = $("p-farm");
+    if (!ready || tab !== "farm") {
+      if (panel.firstChild) panel.replaceChildren();
       return;
     }
-    const metrics = { company:"studywarts", asOf:new Date(Math.max(...dates)).toISOString(),
-      source:"StudyWarts Dashboard", period:periods.join(" / "), social };
-    link.hash = "metrics=" + encodeURIComponent(JSON.stringify(metrics));
+    const snapshot = farmSnapshot();
+    if (panel.firstChild) {
+      panel.firstChild.updateTotals(snapshot);
+      return;
+    }
+    const frame = document.createElement("iframe");
+    frame.title = "StudyWarts · Farm";
+    frame.referrerPolicy = "no-referrer";
+    // A realtime update can arrive before the first frame load has finished.
+    let loaded = false, latest = snapshot, previous = JSON.stringify(snapshot);
+    frame.updateTotals = data => {
+      latest = data;
+      if (!loaded || !latest) return;
+      const serialized = JSON.stringify(latest);
+      if (previous === serialized) return;
+      frame.contentWindow.postMessage({ type: "farm-metrics", data: latest }, farmOrigin);
+      previous = serialized;
+    };
+    frame.addEventListener("load", () => { loaded = true; frame.updateTotals(latest); });
+    frame.src = farmOrigin + "/farm/?company=studywarts" + (snapshot ? "#metrics=" + encodeURIComponent(previous) : "");
+    panel.replaceChildren(frame);
   }
 
   function renderAll() {
@@ -2082,7 +2095,6 @@
     renderGoals();
     renderStats();
     renderSiteStats();
-    renderFarm();
   }
 
   /* ---------- reads ---------- */
